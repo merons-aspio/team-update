@@ -97,10 +97,8 @@
   <div class="linkrow ed" id="linkrow" hidden><input id="linkbox" readonly><span class="hint">Link copied. Anyone with this link can open the update. Click Publish after edits and their page refreshes by itself.</span></div>
   <div class="split">
     <div id="edit" class="ed">
-      <textarea id="src" placeholder="Paste your update here: text, bullets, emojis, tables, links, images… Or paste a full HTML page / wrap HTML in ```html fences for a collapsible live preview."></textarea>
-      <div class="hint">Formatting is automatic. HTML pages and ```html blocks appear as collapsible previews. Paste an HTML page to open it in the viewer.</div>
-      <button type="button" class="linkbtn" id="paste-undo" hidden>Undo HTML paste</button>
-      <label class="embed-default" id="embed-default-row" hidden><input id="embed-open" type="checkbox"> <span>Open HTML previews by default</span></label>
+      <textarea id="src" placeholder="Paste your update here: text, bullets, emojis, tables, links, images… Or paste a full HTML page / wrap an HTML fragment in ```html fences for a live preview."></textarea>
+      <div class="hint">Formatting is automatic. HTML pages and ```html blocks appear as live previews. A partial HTML snippet needs a ```html fence to use the viewer.</div>
     </div>
     <article id="view" class="doc"><div class="empty">Connecting…</div></article>
   </div>

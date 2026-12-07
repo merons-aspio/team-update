@@ -5,7 +5,7 @@ A self-contained, single-page HTML tool for creating and sharing team updates. U
 ## Features
 
 - Write and publish updates with Markdown support
-- Embed interactive HTML pages as collapsible live previews
+- Embed interactive HTML pages as always-open live previews
 - Save to Supabase (with localStorage fallback)
 - Share read-only presentation links via hash URLs
 - Viewer mode: shared links auto-enter presentation mode
@@ -89,11 +89,9 @@ Updates can include full interactive HTML pages. They are rendered in an isolate
   ````
 
 - **Full page:** paste a complete HTML page (starting with `<!DOCTYPE html>` or `<html>`) as the entire update. The whole update becomes that page and the sidebar title is taken from its `<title>` or `<h1>`.
-- **Expanded by default for new updates:** a newly created update opens its HTML previews automatically, and publishing saves the choice inside the update source as a small `<!-- tu-html-open -->` comment, so shared links open expanded too. Existing updates stay collapsed unless you tick **Open HTML previews by default**. Untick it to return to collapsed.
-- **Paste HTML:** paste a complete HTML page, or HTML source with structural tags (style, script, table, canvas, svg, etc.), and it opens in the viewer. Ordinary formatted text copied from a web page keeps pasting as text. After an automatic conversion, use **Undo HTML paste** under the editor.
-- **Viewer controls:** every preview has **Source/Preview** and **Fullscreen** buttons. Fullscreen uses the browser API where available and a fixed overlay on iOS Safari, which does not support fullscreen on arbitrary elements.
-- **Collapsed previews lazy-load:** a preview starts collapsed when the update has no open-by-default choice, and its iframe is only created when opened, so collapsed previews don't load external scripts or assets.
-- **Full-width viewing:** shared links, presentation mode, and preview fullscreen use the full viewport width instead of a narrow centered column.
+- **Always open:** every fenced `html` block and full-page update renders immediately in a sandboxed iframe. There is no expand/collapse control, source view, or fullscreen button.
+- **Auto-sized:** a fenced preview starts at a compact height and grows with its content; full pages start taller. The iframe spans the full width of the document column.
+- **Paste HTML:** paste a complete HTML page as the whole update, or wrap a fragment in a ```html fence. HTML pasted as plain text without a fence is treated as Markdown.
 - **Sandboxed:** embedded pages can run their own scripts (charts, buttons, animations) but cannot access the app, its login session, or local storage. Use CDN or inline assets; local file references won't work.
 
 ### Authentication
