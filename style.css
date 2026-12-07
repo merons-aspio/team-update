@@ -42,6 +42,7 @@ main{padding:28px clamp(16px,4vw,48px) 80px;max-width:980px;width:100%;margin:0 
 textarea{width:100%;min-height:60vh;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:18px;resize:vertical;line-height:1.55;font-size:15px}
 textarea:focus,.meta *:focus{outline:2px solid var(--accent);outline-offset:1px}
 .hint{color:var(--muted);font-size:13px;margin-top:8px}
+.linkbtn{display:inline-block;border:0;background:none;color:var(--accent);font:inherit;font-size:13px;font-weight:600;padding:0;margin-top:8px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
 .embed-default{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:13px;color:var(--muted);cursor:pointer;user-select:none}
 .embed-default:hover{color:var(--ink)}
 .embed-default input{width:16px;height:16px;margin:0;accent-color:var(--accent);cursor:pointer}
@@ -134,17 +135,31 @@ body.present #edit,body.present .viewonly,body.present .linkrow{display:none}
 /* Collapsible embedded HTML previews */
 .html-embed{margin:14px 0;border:1px solid var(--line);border-radius:16px;background:var(--surface);overflow:hidden;box-shadow:var(--shadow)}
 .html-embed.full{margin:0}
-.html-embed-toggle{display:flex;align-items:center;gap:10px;width:100%;border:0;background:var(--surface);color:var(--ink);padding:13px 16px;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
+.html-embed-header{display:flex;align-items:center;gap:8px;background:var(--surface);padding-right:10px}
+.html-embed-toggle{display:flex;align-items:center;gap:10px;flex:1;min-width:0;border:0;background:var(--surface);color:var(--ink);padding:13px 16px;font-size:14px;font-weight:600;text-align:left;cursor:pointer}
 .html-embed-toggle:hover{background:var(--accent-soft)}
 .html-embed-toggle:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .html-embed-toggle .chev{flex:0 0 auto;width:8px;height:8px;border-right:2px solid var(--accent);border-bottom:2px solid var(--accent);transform:rotate(-45deg);transition:transform .18s ease;margin-left:2px}
 .html-embed.open .html-embed-toggle .chev{transform:rotate(45deg)}
 .he-label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .he-badge{flex:0 0 auto;font-size:10px;font-weight:700;letter-spacing:.06em;padding:3px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent)}
+.html-embed-actions{display:flex;gap:6px;flex:0 0 auto}
+.embed-action{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:8px;padding:6px 10px;font-size:12px;font-weight:600;line-height:1.2;cursor:pointer}
+.embed-action:hover,.embed-action:focus-visible{border-color:var(--accent);color:var(--accent);outline:none}
+.embed-fullscreen{font-size:15px;padding:5px 9px}
 .html-embed-body{background:#fff}
-.html-embed-iframe{display:block;width:100%;height:360px;border:0;background:#fff}
+.html-embed-iframe{display:block;width:100%;height:60vh;border:0;background:#fff}
 .html-embed.full .html-embed-iframe{height:70vh}
-@media print{.html-embed{box-shadow:none}.html-embed-toggle{background:#fff}}
+.html-embed-source{background:var(--surface);max-height:70vh;overflow:auto}
+.html-embed-source pre{margin:0;border-radius:0;background:var(--surface);padding:16px;font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.html-embed-source code{background:none;padding:0}
+body.embed-overlay-open{overflow:hidden}
+.html-embed:fullscreen,.html-embed.overlay{position:fixed;inset:0;z-index:80;width:100%;height:100%;margin:0;border:0;border-radius:0;display:flex;flex-direction:column;background:var(--bg);box-shadow:none}
+.html-embed:fullscreen .html-embed-header,.html-embed.overlay .html-embed-header{flex:0 0 auto;border-bottom:1px solid var(--line);padding-right:12px}
+.html-embed:fullscreen .html-embed-body,.html-embed.overlay .html-embed-body{flex:1 1 auto;min-height:0;overflow:hidden}
+.html-embed:fullscreen .html-embed-iframe,.html-embed.overlay .html-embed-iframe{height:100%!important;min-height:0}
+.html-embed:fullscreen .html-embed-source,.html-embed.overlay .html-embed-source{flex:1 1 auto;min-height:0;max-height:none}
+@media print{.html-embed{box-shadow:none}.html-embed-toggle{background:#fff}.embed-action{display:none}}
 @media(prefers-reduced-motion:reduce){.sec{animation:none}.html-embed-toggle .chev{transition:none}}
 
 /* MCP helper dialog */

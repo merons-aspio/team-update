@@ -6,11 +6,15 @@ let pastedImages = {}; // key -> dataUrl map for pasted screenshots
 let imageCounter = 0;
 let expandedEmbeds = new Set(); // keys of HTML previews expanded in this session
 let collapsedEmbeds = new Set(); // keys explicitly collapsed while the default is open
+let sourceEmbeds = new Set(); // keys of HTML previews showing source in this session
 let embedUid = 0;
 let paintTimer = null;
 let mcpToken = null;
 let mcpRegenArmed = false;
 let mcpRegenTimer = null;
+let newDraft = false; // authoring an update that has not been opened from the list
+let overlayPanel = null; // fullscreen fallback for browsers without element fullscreen
+let pasteUndo = null; // snapshot restored by the "Undo HTML paste" button
 
 async function loadItems() {
   try {
@@ -239,7 +243,6 @@ function buildHtml(){
 // ---- Embedded HTML previews -------------------------------------------------
 // Fenced ```html / ```htm blocks become collapsible live previews. A complete
 // HTML document pasted as the whole update is shown the same way.
-const HTML_FENCE_RE=/^[ \t]*```(?:html|htm)[ \t]*\r?\n([\s\S]*?)^[ \t]*```[ \t]*$/gim;
 
 // Per-update preference. The marker means every HTML preview in this update
 // opens by default. It lives in the raw text so shared links keep the author's
@@ -276,11 +279,37 @@ function htmlTitle(code){
 
 function extractHtmlEmbeds(raw){
   const embeds=[];
-  const markdown=(raw||"").replace(HTML_FENCE_RE,(m,code)=>{
-    embeds.push(code.replace(/\s+$/,""));
-    return `\n\n<div class="html-embed-slot" data-embed-index="${embeds.length-1}"></div>\n\n`;
-  });
-  return {markdown,embeds};
+  const lines=(raw||"").replace(/\r\n?/g,"\n").split("\n");
+  const out=[];
+  for(let i=0;i<lines.length;i++){
+    const open=lines[i].match(/^[ \t]*(`{3,})(?:html|htm)[ \t]*$/i);
+    if(!open){out.push(lines[i]);continue;}
+    const closeRe=new RegExp("^[ \\t]*`{"+open[1].length+",}[ \\t]*$");
+    const code=[];
+    let j=i+1;
+    while(j<lines.length&&!closeRe.test(lines[j])){code.push(lines[j]);j++;}
+    if(j>=lines.length){
+      out.push(...lines.slice(i));
+      break;
+    }
+    embeds.push(code.join("\n").replace(/\s+$/,""));
+    out.push("",`<div class="html-embed-slot" data-embed-index="${embeds.length-1}"></div>`,"");
+    i=j;
+  }
+  return {markdown:out.join("\n"),embeds};
+}
+
+function hasHtmlContent(raw){
+  const text=stripEmbedOpen(raw||"");
+  return isFullHtmlDoc(text)||extractHtmlEmbeds(text).embeds.length>0;
+}
+
+// Choose a fence longer than any backtick run in the pasted code so a stray
+// ``` inside the HTML cannot close the wrapper early.
+function htmlFenceFor(code){
+  const runs=String(code||"").match(/`{3,}/g)||[];
+  const len=Math.max(3,...runs.map(run=>run.length+1));
+  return "`".repeat(len);
 }
 
 function embedResizeScript(key){
@@ -310,6 +339,45 @@ function buildEmbedFrame(embed){
   return frame;
 }
 
+function updateEmbedFullscreenButtons(){
+  document.querySelectorAll(".embed-fullscreen").forEach(btn=>{
+    const panel=btn.closest(".html-embed");
+    const active=!!panel&&(document.fullscreenElement===panel||panel.classList.contains("overlay"));
+    btn.textContent=active?"×":"⛶";
+    btn.title=active?"Exit fullscreen":"Fullscreen";
+    btn.setAttribute("aria-label",active?"Exit fullscreen":"Fullscreen");
+    btn.setAttribute("aria-pressed",active?"true":"false");
+  });
+}
+
+function closeEmbedOverlay(){
+  if(!overlayPanel)return;
+  overlayPanel.classList.remove("overlay");
+  overlayPanel=null;
+  document.body.classList.remove("embed-overlay-open");
+  updateEmbedFullscreenButtons();
+}
+
+async function toggleEmbedFullscreen(panel){
+  if(panel.classList.contains("overlay")){closeEmbedOverlay();return;}
+  if(document.fullscreenElement===panel){
+    try{await document.exitFullscreen()}catch(_){}
+    return;
+  }
+  closeEmbedOverlay();
+  // Element fullscreen is unavailable on iOS Safari, so the fixed overlay is
+  // a required fallback rather than a nice-to-have.
+  if(typeof panel.requestFullscreen==="function"){
+    try{await panel.requestFullscreen();updateEmbedFullscreenButtons();return;}catch(_){}
+  }
+  overlayPanel=panel;
+  panel.classList.add("overlay");
+  document.body.classList.add("embed-overlay-open");
+  updateEmbedFullscreenButtons();
+}
+
+document.addEventListener("fullscreenchange",updateEmbedFullscreenButtons);
+
 function mountHtmlEmbeds(container,embeds,defaultOpen=false){
   const map=new Map(embeds.map(e=>[e.key,e]));
   container.querySelectorAll(".html-embed-slot").forEach(slot=>{
@@ -320,10 +388,13 @@ function mountHtmlEmbeds(container,embeds,defaultOpen=false){
     panel.className="html-embed"+(embed.full?" full":"");
     panel.dataset.embedKey=embed.key;
 
-    const header=document.createElement("button");
-    header.type="button";
-    header.className="html-embed-toggle";
-    header.setAttribute("aria-expanded","false");
+    const header=document.createElement("div");
+    header.className="html-embed-header";
+
+    const toggle=document.createElement("button");
+    toggle.type="button";
+    toggle.className="html-embed-toggle";
+    toggle.setAttribute("aria-expanded","false");
     const chev=document.createElement("span");
     chev.className="chev";
     chev.setAttribute("aria-hidden","true");
@@ -333,36 +404,84 @@ function mountHtmlEmbeds(container,embeds,defaultOpen=false){
     const badge=document.createElement("span");
     badge.className="he-badge";
     badge.textContent="HTML";
-    header.append(chev,label,badge);
+    toggle.append(chev,label,badge);
+
+    const actions=document.createElement("div");
+    actions.className="html-embed-actions";
+    const sourceBtn=document.createElement("button");
+    sourceBtn.type="button";
+    sourceBtn.className="embed-action embed-source";
+    sourceBtn.textContent="Source";
+    sourceBtn.title="Show HTML source";
+    sourceBtn.setAttribute("aria-pressed","false");
+    const fullBtn=document.createElement("button");
+    fullBtn.type="button";
+    fullBtn.className="embed-action embed-fullscreen";
+    fullBtn.textContent="⛶";
+    fullBtn.title="Fullscreen";
+    fullBtn.setAttribute("aria-label","Fullscreen");
+    fullBtn.setAttribute("aria-pressed","false");
+    actions.append(sourceBtn,fullBtn);
+    header.append(toggle,actions);
 
     const body=document.createElement("div");
     body.className="html-embed-body";
     body.hidden=true;
     body.id="html-embed-body-"+(++embedUid);
-    header.setAttribute("aria-controls",body.id);
+    toggle.setAttribute("aria-controls",body.id);
 
+    const sourceView=document.createElement("div");
+    sourceView.className="html-embed-source";
+    sourceView.hidden=true;
+    const pre=document.createElement("pre");
+    const codeEl=document.createElement("code");
+    codeEl.textContent=embed.code;
+    pre.append(codeEl);
+    sourceView.append(pre);
+
+    let sourceOn=sourceEmbeds.has(embed.key);
+    const syncSource=()=>{
+      const open=panel.classList.contains("open");
+      panel.classList.toggle("source",sourceOn);
+      body.hidden=!open||sourceOn;
+      sourceView.hidden=!open||!sourceOn;
+      sourceBtn.textContent=sourceOn?"Preview":"Source";
+      sourceBtn.title=sourceOn?"Show the live preview":"Show HTML source";
+      sourceBtn.setAttribute("aria-pressed",sourceOn?"true":"false");
+    };
     const setOpen=open=>{
       if(open){
         expandedEmbeds.add(embed.key);
         collapsedEmbeds.delete(embed.key);
         panel.classList.add("open");
-        header.setAttribute("aria-expanded","true");
-        body.hidden=false;
+        toggle.setAttribute("aria-expanded","true");
         if(!body.firstChild)body.appendChild(buildEmbedFrame(embed));
       }else{
         expandedEmbeds.delete(embed.key);
         collapsedEmbeds.add(embed.key);
         panel.classList.remove("open");
-        header.setAttribute("aria-expanded","false");
-        body.hidden=true;
+        toggle.setAttribute("aria-expanded","false");
         body.replaceChildren();
       }
+      syncSource();
     };
-    header.addEventListener("click",()=>setOpen(!panel.classList.contains("open")));
+    toggle.addEventListener("click",()=>setOpen(!panel.classList.contains("open")));
+    sourceBtn.addEventListener("click",()=>{
+      sourceOn=!sourceOn;
+      if(sourceOn)sourceEmbeds.add(embed.key);else sourceEmbeds.delete(embed.key);
+      if(!panel.classList.contains("open"))setOpen(true);
+      syncSource();
+    });
+    fullBtn.addEventListener("click",()=>{
+      if(!panel.classList.contains("open"))setOpen(true);
+      toggleEmbedFullscreen(panel);
+    });
 
-    panel.append(header,body);
+    panel.append(header,body,sourceView);
     slot.replaceWith(panel);
+    syncSource();
     if(expandedEmbeds.has(embed.key)||(defaultOpen&&!collapsedEmbeds.has(embed.key)))setOpen(true);
+    updateEmbedFullscreenButtons();
   });
 }
 
@@ -371,7 +490,9 @@ window.addEventListener("message",e=>{
   if(!d||d.type!=="tu-embed-height")return;
   const frames=document.querySelectorAll("iframe.html-embed-iframe");
   for(const frame of frames){
-    if(frame.contentWindow!==e.source)continue;
+    // The iframe has a null origin (no allow-same-origin), so validate the
+    // source window and key instead of trusting any message origin.
+    if(frame.contentWindow!==e.source||frame.dataset.embedKey!==d.key)continue;
     const h=Math.max(160,Math.min(20000,Number(d.height)||0));
     if(h)frame.style.height=h+"px";
     break;
@@ -415,26 +536,97 @@ function normalize(raw){
   return fin.join("\n");
 }
 
-// Paste screenshot handler — inserts short placeholder in editor, stores data URL for view mode
-async function pasteImage(e) {
-  const items = e.clipboardData.items || [];
-  for (const item of items) {
-    if (item.type.startsWith("image/")) {
+// Paste handling: screenshots stay inline, code-like HTML opens in the viewer.
+function clipboardHtmlFragment(html){
+  try{
+    const doc=new DOMParser().parseFromString(html,"text/html");
+    const body=doc.body;
+    if(!body)return"";
+    // Rich clipboard HTML from ordinary formatted text stays plain text. Only
+    // pages/fragments with structural markup belong in the iframe viewer.
+    if(!body.querySelector("style,script,table,canvas,svg,iframe,form,object,embed,video,audio"))return"";
+    const headStyles=[...doc.head.querySelectorAll("style,link[rel='stylesheet']")].map(node=>node.outerHTML).join("\n");
+    const fragment=body.innerHTML.trim();
+    if(!fragment)return"";
+    return (headStyles?headStyles+"\n":"")+fragment;
+  }catch(_){return""}
+}
+
+function looksLikeHtmlSource(text){
+  const value=String(text||"").replace(/^\uFEFF/,"").trim();
+  if(!value||!value.startsWith("<"))return false;
+  if(isFullHtmlDoc(value))return true;
+  if(!/<\/[a-z][\w:-]*\s*>/i.test(value)&&!/<(?:img|br|hr|input|meta|link|source|canvas|svg|table|style|script|iframe|video|audio|embed|object)\b/i.test(value))return false;
+  return /<[a-z][\w:-]*(?:\s[^>]*)?>/i.test(value);
+}
+
+function htmlInsertText(code,{fullDoc=false}={}){
+  if(fullDoc)return code.replace(/\s+$/,"");
+  const fence=htmlFenceFor(code);
+  return `${fence}html\n${code.replace(/\s+$/,"")}\n${fence}`;
+}
+
+function rememberPasteUndo(snapshot){
+  pasteUndo=snapshot;
+  const btn=$("paste-undo");
+  if(btn)btn.hidden=false;
+}
+
+function hidePasteUndo(){
+  pasteUndo=null;
+  const btn=$("paste-undo");
+  if(btn)btn.hidden=true;
+}
+
+function undoPaste(){
+  if(!pasteUndo)return;
+  const textarea=$("src");
+  textarea.value=pasteUndo.value;
+  textarea.selectionStart=textarea.selectionEnd=pasteUndo.start;
+  hidePasteUndo();
+  queueSave();
+  textarea.focus();
+  setStatus("HTML paste undone");
+}
+
+function insertHtmlPaste(code,{fullDoc=false}={}){
+  const textarea=$("src");
+  const before=textarea.value;
+  const start=textarea.selectionStart;
+  const end=textarea.selectionEnd;
+  const block=htmlInsertText(code,{fullDoc});
+  const lead=start>0&&before[start-1]!=="\n"?"\n\n":"";
+  const trail=end<before.length&&before[end]!=="\n"?"\n\n":"";
+  const insert=lead+block+trail;
+  rememberPasteUndo({value:before,start,end});
+  textarea.value=before.slice(0,start)+insert+before.slice(end);
+  textarea.selectionStart=textarea.selectionEnd=start+lead.length+block.length;
+  textarea.focus();
+  queueSave();
+  setStatus("Pasted HTML as preview");
+}
+
+function handlePaste(e){
+  const clipboard=e.clipboardData;
+  if(!clipboard)return;
+  const items=clipboard.items||[];
+  for(const item of items){
+    if(item.type.startsWith("image/")){
       e.preventDefault();
-      const file = item.getAsFile();
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = reader.result;
-        const key = "pasted-img-" + (++imageCounter);
-        pastedImages[key] = dataUrl;
+      const file=item.getAsFile();
+      const reader=new FileReader();
+      reader.onload=()=>{
+        const dataUrl=reader.result;
+        const key="pasted-img-"+(++imageCounter);
+        pastedImages[key]=dataUrl;
         savePastedImages();
-        const textarea = $("src");
-        const start = textarea.selectionStart;
-        const end = textarea.selectionEnd;
-        const value = textarea.value;
-        const imageMd = `\n![Screenshot](${key})\n`;
-        textarea.value = value.slice(0, start) + imageMd + value.slice(end);
-        textarea.selectionStart = textarea.selectionEnd = start + imageMd.length;
+        const textarea=$("src");
+        const start=textarea.selectionStart;
+        const end=textarea.selectionEnd;
+        const value=textarea.value;
+        const imageMd=`\n![Screenshot](${key})\n`;
+        textarea.value=value.slice(0,start)+imageMd+value.slice(end);
+        textarea.selectionStart=textarea.selectionEnd=start+imageMd.length;
         textarea.focus();
         queueSave();
       };
@@ -442,6 +634,21 @@ async function pasteImage(e) {
       return;
     }
   }
+
+  const clipboardHtml=clipboard.getData("text/html");
+  const fragment=clipboardHtml?clipboardHtmlFragment(clipboardHtml):"";
+  if(fragment){
+    e.preventDefault();
+    insertHtmlPaste(fragment,{fullDoc:false});
+    return;
+  }
+
+  const plain=clipboard.getData("text/plain");
+  if(!looksLikeHtmlSource(plain))return;
+
+  e.preventDefault();
+  const fullDoc=isFullHtmlDoc(plain)&&!$("src").value.trim();
+  insertHtmlPaste(plain.trim(),{fullDoc});
 }
 
 function savePastedImages() {
@@ -529,7 +736,7 @@ function titleOf(raw){
   const t=stripEmbedOpen(raw).trim();
   if(isFullHtmlDoc(t))return htmlTitle(t)||"HTML update";
   const first=t.split("\n").find(l=>l.trim());
-  if(first&&/^```(?:html|htm)\b/i.test(first.trim())){
+  if(first&&/^`{3,}(?:html|htm)\b/i.test(first.trim())){
     const ex=extractHtmlEmbeds(t);
     return htmlTitle(ex.embeds[0]||"")||"HTML update";
   }
@@ -554,10 +761,16 @@ function displayTitle(it){
 const TASK_LINE_RE=/^(\s*(?:>\s*)*(?:[•▸▪◦+\-*]|\d+\.)\s+)\[([ xX]?)\]\s/;
 function taskLineIndexes(raw){
   const lines=(raw||"").split("\n");
-  const out=[];let inFence=false;
+  const out=[];let fence=0;
   for(let i=0;i<lines.length;i++){
-    if(/^\s*```/.test(lines[i])){inFence=!inFence;continue;}
-    if(!inFence&&TASK_LINE_RE.test(lines[i]))out.push(i);
+    const marker=lines[i].match(/^\s*(`{3,})/);
+    if(marker){
+      const len=marker[1].length;
+      if(!fence)fence=len;
+      else if(len>=fence)fence=0;
+      continue;
+    }
+    if(!fence&&TASK_LINE_RE.test(lines[i]))out.push(i);
   }
   return out;
 }
@@ -580,7 +793,8 @@ function progressHTML(done,total){
   return `<div class="checklist-progress"><div class="cp-head"><span>Checklist progress</span><b>${done} of ${total} done · ${pct}%</b></div><div class="cp-bar"><i style="width:${pct}%"></i></div></div>`;
 }
 function paint(){
-  const raw=$("src").value,openByDefault=hasEmbedOpen(raw);
+  closeEmbedOverlay();
+  const raw=$("src").value,openByDefault=hasEmbedOpen(raw)||newDraft;
   const v=stripEmbedOpen(raw).trim(),it=items.find(x=>x.id===cur);
   const embedRow=$("embed-default-row");
   if(!v){
@@ -611,7 +825,9 @@ function renderList(){
     l.appendChild(b)})
 }
 function open(id){
-  clearTimeout(paintTimer);paintTimer=null;expandedEmbeds.clear();collapsedEmbeds.clear();
+  clearTimeout(paintTimer);paintTimer=null;expandedEmbeds.clear();collapsedEmbeds.clear();sourceEmbeds.clear();
+  closeEmbedOverlay();hidePasteUndo();
+  newDraft=false;
   cur=id||null;const it=items.find(x=>x.id===id);
   $("src").value=it?it.raw||"":"";$("type").value=it?it.type||"Weekly":"Weekly";$("title").value=it?it.custom||"":"";
   document.body.classList.toggle("hasid",!!it);
@@ -635,7 +851,14 @@ async function publish() {
   if (publishTimer) { clearTimeout(publishTimer); publishTimer = null; }
   // Only touch when an item is selected; touch() would otherwise create a new
   // record from leftover textarea content (e.g. right after a delete).
-  if (cur && $("src").value.trim()) touch();
+  if (cur && $("src").value.trim()) {
+    // New updates open HTML previews by default. Persist the existing marker
+    // at publish time so shared links keep the expanded state too.
+    if (newDraft && !hasEmbedOpen($("src").value) && hasHtmlContent($("src").value)) {
+      $("src").value = setEmbedOpen($("src").value, true);
+    }
+    if (touch()) newDraft = false;
+  }
   
   try {
     const { error } = await sb.from("updates").upsert(items);
@@ -651,15 +874,18 @@ async function publish() {
   }
 }
 ["src","title"].forEach(i=>$(i).addEventListener("input",queueSave));
+$("src").addEventListener("input",hidePasteUndo);
 $("type").addEventListener("change",queueSave);
 $("embed-open").addEventListener("change",()=>{
   const open=$("embed-open").checked;
   $("src").value=setEmbedOpen($("src").value,open);
+  if(!open)newDraft=false;
   expandedEmbeds.clear();collapsedEmbeds.clear();
   queueSave();
 });
+$("paste-undo").onclick=undoPaste;
 $("pub").onclick=publish;
-$("new").onclick=()=>{if(!canEdit)return;history.replaceState(null,"",location.pathname+location.search);open(null);document.body.classList.remove("hasid");$("src").focus()};
+$("new").onclick=()=>{if(!canEdit)return;history.replaceState(null,"",location.pathname+location.search);open(null);newDraft=true;document.body.classList.remove("hasid");$("src").focus()};
 $("copy").onclick = async () => {
   if (!$("src").value.trim()) return;
   if (!cur) touch();
@@ -713,6 +939,8 @@ $("exit").onclick=()=>{document.body.classList.remove("present");try{document.fu
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape")return;
   if($("mcp-overlay").classList.contains("open")){closeMcp();return}
+  if(overlayPanel){closeEmbedOverlay();return}
+  if(document.fullscreenElement)return;
   document.body.classList.remove("present");
 });
 window.addEventListener("hashchange",()=>{const h=hashId();if(h&&h!==cur&&items.find(x=>x.id===h))open(h)});
@@ -953,8 +1181,8 @@ $("mcp-regen").onclick=regenerateMcpSecret;
     open(items[0] ? items[0].id : null);
   }
 
-  // Paste screenshot into editor
-  $("src").addEventListener("paste", pasteImage);
+  // Paste images and code-like HTML into editor
+  $("src").addEventListener("paste", handlePaste);
 
   // Checklist toggling in view mode (event delegation survives innerHTML re-renders)
   $("view").addEventListener("click", handleViewClick);

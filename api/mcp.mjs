@@ -89,7 +89,7 @@ function deriveTitle(raw) {
   }
 
   const first = text.split("\n").map((line) => line.trim()).find(Boolean) || "";
-  if (/^```(?:html|htm)\b/i.test(first)) {
+  if (/^`{3,}(?:html|htm)\b/i.test(first)) {
     const title = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1];
     const heading = text.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i)?.[1];
     return cleanTitle(title || heading) || "HTML update";

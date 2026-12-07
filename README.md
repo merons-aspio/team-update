@@ -89,9 +89,11 @@ Updates can include full interactive HTML pages. They are rendered in an isolate
   ````
 
 - **Full page:** paste a complete HTML page (starting with `<!DOCTYPE html>` or `<html>`) as the entire update. The whole update becomes that page and the sidebar title is taken from its `<title>` or `<h1>`.
-- **Collapsed by default:** every preview starts collapsed on shared links and in the editor. Click its header to open it. The iframe is only created when opened, so collapsed previews don't load external scripts or assets.
-- **Open by default:** in the editor, tick **Open HTML previews by default** to make every HTML preview in that update open automatically, including on shared links. The choice is saved inside the update source as a small `<!-- tu-html-open -->` comment; untick it to return to collapsed.
-- **Full-width viewing:** shared links and presentation mode use the full viewport width instead of a narrow centered column.
+- **Expanded by default for new updates:** a newly created update opens its HTML previews automatically, and publishing saves the choice inside the update source as a small `<!-- tu-html-open -->` comment, so shared links open expanded too. Existing updates stay collapsed unless you tick **Open HTML previews by default**. Untick it to return to collapsed.
+- **Paste HTML:** paste a complete HTML page, or HTML source with structural tags (style, script, table, canvas, svg, etc.), and it opens in the viewer. Ordinary formatted text copied from a web page keeps pasting as text. After an automatic conversion, use **Undo HTML paste** under the editor.
+- **Viewer controls:** every preview has **Source/Preview** and **Fullscreen** buttons. Fullscreen uses the browser API where available and a fixed overlay on iOS Safari, which does not support fullscreen on arbitrary elements.
+- **Collapsed previews lazy-load:** a preview starts collapsed when the update has no open-by-default choice, and its iframe is only created when opened, so collapsed previews don't load external scripts or assets.
+- **Full-width viewing:** shared links, presentation mode, and preview fullscreen use the full viewport width instead of a narrow centered column.
 - **Sandboxed:** embedded pages can run their own scripts (charts, buttons, animations) but cannot access the app, its login session, or local storage. Use CDN or inline assets; local file references won't work.
 
 ### Authentication
